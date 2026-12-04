@@ -255,7 +255,7 @@ ParseKernel (CONST UINT8 *Data, UINTN Size, KERNEL *Kernel)
       if ((Index - Name == sizeof ("com.apple.kernel") - 1) &&
           (CompareMem (Data + Offset + Name, "com.apple.kernel", sizeof ("com.apple.kernel")) == 0)) {
         if (Found || (U32 (Data + Header + 12) != 2) ||
-            (U32 (Data + Header + 8) != U32 (Data + 8)) ||
+            (((U32 (Data + Header + 8) ^ U32 (Data + 8)) & 0x00ffffff) != 0) ||
             ((U32 (Data + Header + 24) & 0x80000000) == 0)) { return EFI_LOAD_ERROR; }
         Found = TRUE;
         Status = ParseKernelHeader (Data, Size, Header, &Member);
