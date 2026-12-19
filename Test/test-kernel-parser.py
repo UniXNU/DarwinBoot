@@ -62,7 +62,19 @@ with tempfile.TemporaryDirectory(prefix='darwinboot-kernel-') as tmp:
         struct.pack_into(fmt, bad, offset, value)
         assert check(bad) == status, (offset, value)
     assert check(blob[:31]) == 3
+    # A collection keeps its own capability bits; its kernel member may carry fewer.
+    member_thread = bytearray(thread)
+    struct.pack_into('<Q', member_thread, 272, base + 4096 + 1024)
+    entry = struct.pack('<IIQQII', 0x80000035, 56, base + 4096, 4096, 32, 0) + b'com.apple.kernel'.ljust(24, b'\0')
+    fileset = bytearray(8192)
+    fileset[32:448] = struct.pack('<II16sQQQQiiII', 0x19, 72, b'__TEXT', base, 8192, 0, 8192, 5, 5, 0, 0) + member_thread + entry
+    fileset[4096 + 32:4096 + 392] = struct.pack('<II16sQQQQiiII', 0x19, 72, b'__TEXT', base + 4096, 4096, 4096, 4096, 5, 5, 0, 0) + member_thread
+    for collection, member, status in ((0xc0000002, 0x80000002, 0), (0xc0000002, 0xc0000002, 0),
+                                       (2, 0x80000002, 0), (0xc0000002, 0x80000000, 1)):
+        struct.pack_into('<8I', fileset, 0, 0xfeedfacf, 0x100000c, collection, 12, 3, 416, 0, 0)
+        struct.pack_into('<8I', fileset, 4096, 0xfeedfacf, 0x100000c, member, 2, 2, 360, 0x80000000, 0)
+        assert check(fileset) == status, (hex(collection), hex(member))
     for filename in sys.argv[1:]:
         assert check(Path(filename).read_bytes()) == 0, filename
         print('PASS: actual kernel', filename)
-    print('PASS: arm64/arm64e capability bits, malformed ranges, fileset membership and entry')
+    print('PASS: arm64/arm64e capability bits, malformed ranges, fileset member subtype, membership and entry')
