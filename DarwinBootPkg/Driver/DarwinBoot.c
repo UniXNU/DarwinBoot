@@ -23,7 +23,9 @@
 #include "LoaderInputs.h"
 
 #define WINDOW_SIZE  SIZE_256MB
-#define BLOCK_SIZE   SIZE_2MB
+// Align the physical kernel load base to 32 MiB (ARM_TT_L2_SIZE for 16 KiB pages,
+// a multiple of 2 MiB for 4 KiB pages) so TTBR1 L2 block mappings match gVirtBase.
+#define BLOCK_SIZE   SIZE_32MB
 // The largest kernel file read: the default window. A macOS kernel collection is about 137 MiB; the window check
 // below still bounds the kernel with everything placed after it.
 #define KERNEL_LIMIT SIZE_256MB
