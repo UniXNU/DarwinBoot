@@ -33,6 +33,7 @@
 
 [Protocols]
   gUniXNULoaderProtocolGuid ## PRODUCES
+  gEfiDevicePathProtocolGuid ## SOMETIMES_CONSUMES
   gEfiSimpleFileSystemProtocolGuid ## CONSUMES
   gEfiLoadedImageProtocolGuid ## CONSUMES
   gEfiGraphicsOutputProtocolGuid ## CONSUMES

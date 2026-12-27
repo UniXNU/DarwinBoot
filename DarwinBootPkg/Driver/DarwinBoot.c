@@ -72,11 +72,97 @@ STATIC
 EFI_STATUS
 ReadBootVideo (UINT64 Video[6])
 {
-  EFI_GRAPHICS_OUTPUT_PROTOCOL           *Gop;
-  EFI_STATUS                            Status;
+  EFI_GRAPHICS_OUTPUT_PROTOCOL  *Gop;
+  EFI_GRAPHICS_OUTPUT_PROTOCOL  *FallbackGop;
+  EFI_HANDLE                    *Handles;
+  UINTN                         HandleCount;
+  UINTN                         Index;
+  VOID                          *DevicePath;
+  EFI_STATUS                    Status;
 
   ZeroMem (Video, 6 * sizeof (*Video));
-  Status = gBS->HandleProtocol (gST->ConsoleOutHandle, &gEfiGraphicsOutputProtocolGuid, (VOID **)&Gop);
+
+  // Prefer a linear framebuffer GOP backed by a real DevicePath so firmware
+  // virtual/rotated ConOut splitters (which expose PixelBltOnly or a shadow
+  // surface) do not hide the hardware scanout framebuffer.
+  if (gST->ConsoleOutHandle != NULL) {
+    Gop = NULL;
+    if (!EFI_ERROR (gBS->HandleProtocol (gST->ConsoleOutHandle, &gEfiDevicePathProtocolGuid, &DevicePath)) &&
+        !EFI_ERROR (gBS->HandleProtocol (gST->ConsoleOutHandle, &gEfiGraphicsOutputProtocolGuid, (VOID **)&Gop)) &&
+        !EFI_ERROR (DarwinBootVideoFromGop (Gop, Video))) {
+      return EFI_SUCCESS;
+    }
+  }
+
+  FallbackGop = NULL;
+  Handles = NULL;
+  HandleCount = 0;
+  Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiGraphicsOutputProtocolGuid, NULL, &HandleCount, &Handles);
+  if (!EFI_ERROR (Status) && (Handles != NULL)) {
+    for (Index = 0; Index < HandleCount; Index++) {
+      Gop = NULL;
+      if (EFI_ERROR (gBS->HandleProtocol (Handles[Index], &gEfiGraphicsOutputProtocolGuid, (VOID **)&Gop))) {
+        continue;
+      }
+      if (EFI_ERROR (DarwinBootVideoFromGop (Gop, Video))) {
+        ZeroMem (Video, 6 * sizeof (*Video));
+        continue;
+      }
+      if (!EFI_ERROR (gBS->HandleProtocol (Handles[Index], &gEfiDevicePathProtocolGuid, &DevicePath))) {
+        FreePool (Handles);
+        return EFI_SUCCESS;
+      }
+      if (FallbackGop == NULL) {
+        FallbackGop = Gop;
+      }
+      ZeroMem (Video, 6 * sizeof (*Video));
+    }
+
+    if (FallbackGop != NULL) {
+      FreePool (Handles);
+      return DarwinBootVideoFromGop (FallbackGop, Video);
+    }
+
+    // Fallback 1: recover physical portrait geometry when OEM firmware rotated
+    // HorizontalResolution/VerticalResolution in-place while retaining a linear
+    // portrait framebuffer.
+    for (Index = 0; Index < HandleCount; Index++) {
+      Gop = NULL;
+      if (EFI_ERROR (gBS->HandleProtocol (Handles[Index], &gEfiGraphicsOutputProtocolGuid, (VOID **)&Gop))) {
+        continue;
+      }
+      if (!EFI_ERROR (DarwinBootVideoFromRotatedGop (Gop, Video))) {
+        FreePool (Handles);
+        return EFI_SUCCESS;
+      }
+      ZeroMem (Video, 6 * sizeof (*Video));
+    }
+
+    // Fallback 2: if a non-zero rotated shadow mode reports FrameBufferBase == 0,
+    // attempt switching back to native mode 0 and re-validating.
+    for (Index = 0; Index < HandleCount; Index++) {
+      Gop = NULL;
+      if (EFI_ERROR (gBS->HandleProtocol (Handles[Index], &gEfiGraphicsOutputProtocolGuid, (VOID **)&Gop)) ||
+          (Gop == NULL) || (Gop->Mode == NULL) || (Gop->Mode->Info == NULL) ||
+          (Gop->Mode->SizeOfInfo < sizeof (*Gop->Mode->Info)) ||
+          (Gop->Mode->Mode == 0) || (Gop->Mode->FrameBufferBase != 0) ||
+          (Gop->Mode->Info->PixelFormat != PixelBlueGreenRedReserved8BitPerColor) ||
+          (Gop->SetMode == NULL)) {
+        continue;
+      }
+      if (!EFI_ERROR (Gop->SetMode (Gop, 0)) && !EFI_ERROR (DarwinBootVideoFromGop (Gop, Video))) {
+        FreePool (Handles);
+        return EFI_SUCCESS;
+      }
+      ZeroMem (Video, 6 * sizeof (*Video));
+    }
+
+    FreePool (Handles);
+  }
+
+  Status = (gST->ConsoleOutHandle != NULL)
+    ? gBS->HandleProtocol (gST->ConsoleOutHandle, &gEfiGraphicsOutputProtocolGuid, (VOID **)&Gop)
+    : EFI_NOT_FOUND;
   if (EFI_ERROR (Status)) {
     Status = gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop);
   }

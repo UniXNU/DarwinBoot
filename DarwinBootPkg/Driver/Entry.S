@@ -25,7 +25,8 @@ ASM_FUNC(DarwinFlush)
   ret
 
 // x0=boot_args PA, x1=entry PA, x2=owned PA, x3=owned size, x4=frame buffer
-// PA (0 for none), x5=its size in bytes. EL1 only.
+// PA (0 for none), x5=its size in bytes. Supports both EL1 and EL2 entry
+// (dropping EL2 to EL1h with a clean non-trapping hypervisor configuration).
 ASM_FUNC(DarwinEnter)
 .Ldarwin_enter_start:
   msr daifset, #15
@@ -92,6 +93,93 @@ ASM_FUNC(DarwinEnter)
   cmp x8, x9
   b.lo 6b
   dsb sy
+
+  // If entered at EL2 (for example after an EL2 bounce driver), configure a
+  // clean non-trapping EL2 state and drop to EL1h before branching to XNU.
+  mrs x9, CurrentEL
+  cmp x9, #8
+  b.ne 30f
+
+  // Disable EL2 MMU and caches (preserving SCTLR_EL2 RES1 bits).
+  movz x9, #0x0830
+  movk x9, #0x30c5, lsl #16
+  msr sctlr_el2, x9
+  tlbi alle2
+  dsb sy
+  isb
+
+  // Preserve resident EL2 exception vectors parked in TPIDR_EL2 if supplied.
+  mrs x9, tpidr_el2
+  cbz x9, 10f
+  msr vbar_el2, x9
+10:
+
+  mrs x9, midr_el1
+  msr vpidr_el2, x9
+  mrs x9, mpidr_el1
+  msr vmpidr_el2, x9
+
+  // HCR_EL2: RW=1 (AArch64 EL1); enable APK|API when Pointer Authentication
+  // is advertised in ID_AA64ISAR1_EL1 (APA/API/GPA/GPI fields).
+  mov x9, #(1 << 31)
+  mrs x10, id_aa64isar1_el1
+  movz x11, #0x0ff0
+  movk x11, #0xff00, lsl #16
+  tst x10, x11
+  b.eq 15f
+  movk x9, #0x0300, lsl #32
+15:
+  msr hcr_el2, x9
+
+  msr vttbr_el2, xzr
+  msr vtcr_el2, xzr
+  msr hstr_el2, xzr
+
+  mrs x9, pmcr_el0
+  ubfx x9, x9, #11, #5
+  msr mdcr_el2, x9
+
+  msr cnthp_ctl_el2, xzr
+  mov x9, #3
+  msr cnthctl_el2, x9
+  msr cntvoff_el2, xzr
+
+  movz x9, #0x33ff
+  msr cptr_el2, x9
+
+  // Enable GICv3 system register interface at EL1 when supported.
+  mrs x9, id_aa64pfr0_el1
+  ubfx x9, x9, #24, #4
+  cbz x9, 20f
+  mrs x9, s3_4_c12_c9_5
+  orr x9, x9, #0xf
+  msr s3_4_c12_c9_5, x9
+  isb
+  msr s3_4_c12_c11_0, xzr
+20:
+
+  mov x9, #(3 << 20)
+  msr cpacr_el1, x9
+  movz x9, #0x0800
+  movk x9, #0x30d0, lsl #16
+  msr sctlr_el1, x9
+  msr tcr_el1, xzr
+  msr ttbr0_el1, xzr
+  msr ttbr1_el1, xzr
+  tlbi vmalle1
+  ic iallu
+  dsb sy
+  isb
+
+  mov x9, sp
+  msr sp_el1, x9
+  msr elr_el2, x1
+  mov x9, #0x3c5
+  msr spsr_el2, x9
+  isb
+  eret
+
+30:
   mrs x4, sctlr_el1
   bic x4, x4, #1
   bic x4, x4, #4

@@ -48,6 +48,36 @@ ValidateVideo (VOID)
     if (Status != Expected) { break; }
   }
   if (Index != 8) { return EFI_DEVICE_ERROR; }
+
+  // Verify board-agnostic rotated-GOP recovery accepts valid portrait-pitch
+  // landscape descriptors and refuses malformed bounds/pixel formats.
+  ZeroMem (&Info, sizeof (Info));
+  ZeroMem (&Mode, sizeof (Mode));
+  Info.HorizontalResolution = 2560;
+  Info.VerticalResolution = 1600;
+  Info.PixelsPerScanLine = 1600;
+  Info.PixelFormat = PixelBlueGreenRedReserved8BitPerColor;
+  Mode.Info = &Info;
+  Mode.SizeOfInfo = sizeof (Info);
+  Mode.FrameBufferBase = 0x80000000;
+  Mode.FrameBufferSize = 1600ULL * 2560ULL * 4ULL;
+  Gop.Mode = &Mode;
+  Status = DarwinBootVideoFromRotatedGop (&Gop, Video);
+  if (EFI_ERROR (Status) || (Video[0] != 0x80000000) || (Video[2] != 6400) ||
+      (Video[3] != 1600) || (Video[4] != 2560) || (Video[5] != 32)) {
+    return EFI_DEVICE_ERROR;
+  }
+  Mode.FrameBufferSize -= 1;
+  if (DarwinBootVideoFromRotatedGop (&Gop, Video) != EFI_COMPROMISED_DATA) { return EFI_DEVICE_ERROR; }
+  Mode.FrameBufferSize = 1600ULL * 2560ULL * 4ULL;
+  Mode.FrameBufferBase = 0;
+  if (DarwinBootVideoFromRotatedGop (&Gop, Video) != EFI_COMPROMISED_DATA) { return EFI_DEVICE_ERROR; }
+  Mode.FrameBufferBase = 0x80000000;
+  Info.PixelsPerScanLine = 1599;
+  if (DarwinBootVideoFromRotatedGop (&Gop, Video) != EFI_COMPROMISED_DATA) { return EFI_DEVICE_ERROR; }
+  Info.PixelsPerScanLine = 2560;
+  if (DarwinBootVideoFromRotatedGop (&Gop, Video) != EFI_COMPROMISED_DATA) { return EFI_DEVICE_ERROR; }
+
   Print (L"DARWINBOOT-VIDEO-VALIDATION: 8 malformed/unsupported GOP field sets refused PASS\n");
   return EFI_SUCCESS;
 }
